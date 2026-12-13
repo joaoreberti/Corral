@@ -479,8 +479,10 @@ public enum CorralPaths {
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/corral", isDirectory: true)
         #else
+        // A build under another name keeps its own state (scripts/bundle.sh: CorralSupportFolder).
+        let folder = Bundle.main.object(forInfoDictionaryKey: "CorralSupportFolder") as? String ?? "Corral"
         return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Corral", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/\(folder)", isDirectory: true)
         #endif
     }
 
