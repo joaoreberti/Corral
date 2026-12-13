@@ -51,6 +51,12 @@ else
     echo "note: signing ad hoc; run scripts/make-signing-identity.sh once so privacy grants survive rebuilds" >&2
 fi
 FEED_URL="https://github.com/MartinWie/Corral/releases/latest/download/appcast.xml"
+# A build of one's own under another name: CORRAL_APP_NAME, CORRAL_BUNDLE_ID, and CORRAL_FEED_URL= (empty)
+# for no updater. The app keeps its state in Application Support/<name> (Info.plist CorralSupportFolder).
+FEED_URL=${CORRAL_FEED_URL-$FEED_URL}
+APP_NAME=${CORRAL_APP_NAME:-Corral}
+BUNDLE_ID=${CORRAL_BUNDLE_ID:-dev.corral.app}
+SERVER_ID=${CORRAL_SERVER_ID:-dev.corral.server}
 ED_KEY=$(cat Resources/app/sparkle-public-key)
 
 if [[ ! -f vendor/ghostty-out/lib/libghostty.a ]]; then
@@ -71,7 +77,7 @@ fi
 BIN=$(swift build -c release --manifest-cache none --show-bin-path)
 
 DIST=${CORRAL_DIST:-dist}
-APP=$DIST/Corral.app
+APP=$DIST/$APP_NAME.app
 mkdir -p "$DIST"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
@@ -105,9 +111,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>dev.corral.app</string>
-    <key>CFBundleName</key><string>Corral</string>
-    <key>CFBundleDisplayName</key><string>Corral</string>
+    <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+    <key>CFBundleName</key><string>${APP_NAME}</string>
+    <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+    <key>CorralSupportFolder</key><string>${APP_NAME}</string>
     <key>CFBundleExecutable</key><string>Corral</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -176,9 +183,9 @@ ENTITLEMENTS=()
 [[ ${#RUNTIME[@]} -gt 0 ]] && ENTITLEMENTS=(--entitlements Resources/app/Corral.entitlements)
 # Programs in its sessions may ask for what programs in the app's terminals may: same entitlements.
 codesign --force "${RUNTIME[@]+"${RUNTIME[@]}"}" "${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"}" "${SIGN[@]}" \
-    --identifier dev.corral.server "$APP/Contents/MacOS/corral-server"
+    --identifier "$SERVER_ID" "$APP/Contents/MacOS/corral-server"
 codesign --force "${RUNTIME[@]+"${RUNTIME[@]}"}" "${ENTITLEMENTS[@]+"${ENTITLEMENTS[@]}"}" "${SIGN[@]}" \
-    --identifier dev.corral.app "$APP"
+    --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --strict --deep "$APP"
 echo "Built $APP ($VERSION, build $BUILD), signed with ${SIGN[${#SIGN[@]}-1]}"
 
