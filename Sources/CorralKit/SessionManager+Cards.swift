@@ -68,9 +68,11 @@ extension SessionManager {
         let layout = paneLayouts[owner] ?? .leaf(owner)
         guard layout.contains(target) else { return }
         let id = UUID()
-        // A host session's directory is on the host: its split is a local shell at home.
+        // Ghostty's split-inherit-working-directory = false: its working-directory. Otherwise the pane's; a host
+        // session's directory is on the host: its split is a local shell at home.
         let local = workspace.sessions[target]?.host == nil
-        let cwd = (local ? panes[target]?.cwd ?? live[target]?.status.cwd ?? workspace.sessions[target]?.cwd : nil) ?? NSHomeDirectory()
+        let cwd = terminals.workingDirectory.newSplit(home: NSHomeDirectory(), exists: Self.isDirectory)
+            ?? (local ? panes[target]?.cwd ?? live[target]?.status.cwd ?? workspace.sessions[target]?.cwd : nil) ?? NSHomeDirectory()
         // An agent started here is a caller of its own (the pane keeps its id as a session).
         var vars = ["CORRAL_SOCKET": env.socketPath, CorralCLI.sessionVariable: id.uuidString]
         if let hook = env.hookBinary { vars["CORRAL_HOOK"] = hook }
