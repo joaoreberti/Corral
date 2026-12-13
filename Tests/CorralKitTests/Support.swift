@@ -50,6 +50,7 @@ final class FakeFactory: TerminalFactory {
     var reloads = 0
     /// Simulates the shell's first prompt (OSC 7 pwd) right after creation.
     var emitReady = false
+    var workingDirectory = WorkingDirectoryConfig()
     var onBinding: ((FakeTerminal, String) -> Void)?
     var onMake: ((FakeTerminal) -> Void)?
 
