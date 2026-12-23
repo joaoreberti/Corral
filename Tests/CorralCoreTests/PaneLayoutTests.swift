@@ -168,3 +168,44 @@ struct DirectionalFocusTests {
         #expect(moved(70, true, length: 141) == 70)
     }
 }
+
+/// Sessions sharing a card are listed under the session holding it, wherever their own place is.
+struct CardRowTests {
+    let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+
+    /// a, Folder[b, d], c; c's card shows b beside it.
+    func workspace() -> (Workspace, UUID) {
+        var w = Workspace()
+        let folder = Folder(name: "F")
+        w.addFolder(folder)
+        for id in [a, b, c, d] { w.addSession(SessionRecord(id: id, cwd: "/tmp", agent: .claude)) }
+        w.tree = [.session(a), .folder(folder.id, [.session(b), .session(d)]), .session(c)]
+        w.setSplits([c: .split(sideBySide: true, first: .leaf(c), second: .leaf(b))])
+        return (w, folder.id)
+    }
+
+    @Test func aCardsSessionsFollowItsHolder() {
+        var (w, folder) = workspace()
+        #expect(w.cardMembers == [c: [b]])
+        #expect(w.openSessionsInOrder == [a, d, c, b])
+        #expect(w.visibleSessionsInOrder == [a, d, c, b])
+        // b's own folder folded: it still shows with c.
+        w.folders[folder]?.expanded = false
+        #expect(w.visibleSessionsInOrder == [a, c, b])
+        #expect(w.openSessionsInOrder == [a, d, c, b])
+    }
+
+    @Test func aFoldedHolderHidesItsCard() {
+        var (w, folder) = workspace()
+        w.setSplits([d: .split(sideBySide: true, first: .leaf(d), second: .split(sideBySide: false, first: .leaf(a), second: .leaf(c)))])
+        #expect(w.cardMembers == [d: [a, c]])
+        #expect(w.openSessionsInOrder == [b, d, a, c])
+        w.folders[folder]?.expanded = false
+        #expect(w.visibleSessionsInOrder.isEmpty)
+        // A closed member leaves the card; one left alone is no card.
+        w.close(a)
+        #expect(w.cardMembers == [d: [c]])
+        w.close(c)
+        #expect(w.cardMembers.isEmpty && w.openSessionsInOrder == [b, d])
+    }
+}
