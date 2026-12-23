@@ -119,40 +119,52 @@ public struct Workspace: Codable, Equatable, Sendable {
 
     // MARK: Queries
 
-    /// Open sessions in sidebar order (depth first), used for Cmd+1..9 and next/previous.
-    public var openSessionsInOrder: [UUID] {
+    /// Sessions shown side by side with others, by the session whose card holds them: the sidebar nests
+    /// them under that one's row, in the card's reading order.
+    public var cardMembers: [UUID: [UUID]] {
+        var out: [UUID: [UUID]] = [:]
+        for (holder, layout) in openSplits {
+            let rest = layout.leaves.filter { $0 != holder }
+            if !rest.isEmpty { out[holder] = rest }
+        }
+        return out
+    }
+
+    /// The session ids `items` show as rows, in order: a card's members right after its holder, never in
+    /// their own place.
+    static func sessionRows(_ items: [TreeItem], cards: [UUID: [UUID]], nested: Set<UUID>,
+                            open: (UUID) -> Bool = { _ in true }) -> [UUID] {
         var out: [UUID] = []
         func walk(_ items: [TreeItem]) {
             for item in items {
                 switch item {
-                case .session(let id): out.append(id)
-                case .folder(_, let children): walk(children)
+                case .session(let id) where !nested.contains(id): out.append(id); out += cards[id] ?? []
+                case .session: break
+                case .folder(let id, let children): if open(id) { walk(children) }
                 }
             }
         }
-        walk(displayTree)
+        walk(items)
         return out
+    }
+
+    /// Open sessions in sidebar order (depth first), used for Cmd+1..9 and next/previous.
+    public var openSessionsInOrder: [UUID] {
+        let cards = cardMembers
+        return Self.sessionRows(displayTree, cards: cards, nested: Set(cards.values.joined()))
     }
 
     /// Open sessions as the sidebar shows them: sessions inside collapsed folders are skipped.
     /// Cmd+1…9 count these, so the number always matches a visible row.
     public var visibleSessionsInOrder: [UUID] {
-        var out: [UUID] = []
-        func walk(_ items: [TreeItem]) {
-            for item in items {
-                switch item {
-                case .session(let id): out.append(id)
-                case .folder(let id, let children): if folders[id]?.expanded ?? true { walk(children) }
-                }
-            }
+        let cards = cardMembers, nested = Set(cards.values.joined())
+        let folders = folders
+        func rows(_ items: [TreeItem]) -> [UUID] {
+            Self.sessionRows(items, cards: cards, nested: nested) { folders[$0]?.expanded ?? true }
         }
-        if let devices {
-            let byDevice = Dictionary(grouping: tree) { device($0) }
-            for d in devices where !settings.collapsedDevices.contains(Self.deviceKey(d)) { walk(byDevice[d] ?? []) }
-        } else {
-            walk(tree)
-        }
-        return out
+        guard let devices else { return rows(tree) }
+        let byDevice = Dictionary(grouping: tree) { device($0) }
+        return devices.filter { !settings.collapsedDevices.contains(Self.deviceKey($0)) }.flatMap { rows(byDevice[$0] ?? []) }
     }
 
     public var closedSessions: [SessionRecord] { closedOrder.compactMap { sessions[$0] } }

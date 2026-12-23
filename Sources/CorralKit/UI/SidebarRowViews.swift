@@ -127,8 +127,10 @@ struct SessionRowModel: Equatable {
     var launch: AgentLaunch.Kind?
 
     /// `host`: the server it runs on and whether that's reachable; its path is there (home when empty).
+    /// `shells`: split panes (⌘D) on the card it holds, named after the rest.
     static func make(title: String, status s: LiveStatus, agent: AgentKind, icon: String? = nil, cwd: String,
-                     launching: AgentLaunch.Kind? = nil, host: (name: String, online: Bool)? = nil) -> SessionRowModel {
+                     launching: AgentLaunch.Kind? = nil, shells: Int = 0,
+                     host: (name: String, online: Bool)? = nil) -> SessionRowModel {
         let path = host.map { h in "\(h.name) · " + (cwd.isEmpty ? "~" : cwd) + (h.online ? "" : " · offline") }
             ?? RelativeTime.compactPath(cwd)
         let sub: String
@@ -141,7 +143,8 @@ struct SessionRowModel: Equatable {
         case .idle: sub = launching?.rowSubtitle ?? path
         default: sub = path
         }
-        return SessionRowModel(title: title, subtitle: sub, agent: agent, activity: s.activity, unread: s.unread, icon: icon,
+        let panes = shells == 0 ? "" : shells == 1 ? " · 1 shell" : " · \(shells) shells"
+        return SessionRowModel(title: title, subtitle: sub + panes, agent: agent, activity: s.activity, unread: s.unread, icon: icon,
                                since: showsTime(s.activity, unread: s.unread) ? s.since : nil,
                                launch: s.activity == .idle ? launching : nil)
     }

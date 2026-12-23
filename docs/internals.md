@@ -177,7 +177,10 @@ the first, and stays where it is). Clicking into a terminal on the card selects 
 walk across sessions and panes. Sessions on screen next to the selected one get a quieter row fill,
 count as looked at (no unread mark, no notification), and *Show Separately* gives one its own card
 again. Closing one leaves the card to the others. Which sessions share a card is restored after a
-relaunch (they start together); shell panes are not.
+relaunch (they start together); shell panes are not. In the sidebar a card's other sessions are rows
+under the session holding it, joined by a line in the indent, wherever their own folder is (they go back
+there when shown separately); that row also counts the card's shell panes ("· 2 shells"). ⌘1…9 and
+next/previous follow the rows as shown.
 
 **Unfocused terminals dim.** On a split card, panes and sessions side by side alike, every terminal but
 the one with the keyboard (or the last one to have it, while the sidebar or another window does) gets
@@ -542,7 +545,9 @@ Claude + 1,335 OpenCode sessions in ~9 s at 82 MB peak, queries 6–15 ms.
 - Cards: `paneLayouts[holder]` leaves are the holder, other sessions shown side by side, and shell panes;
   `setLayout` keeps `layoutOwnerOf` and the saved `Workspace.splits` in step. Showing a session beside another merges
   it into that card; a holder that leaves or closes hands the card (and its panes) to the next session on it. The
-  container builds one split host per holder and skips sessions living inside one (`hostId`).
+  container builds one split host per holder and skips sessions living inside one (`hostId`). The sidebar nests
+  `Workspace.cardMembers` (from the saved splits) under the holder's row; those rows aren't in their folder's
+  list, so drops map row indexes to tree indexes (`rowIndex`/`modelIndex`), and they aren't dragged.
 - ⌥⌘ arrows: `moveFocus` → `PaneLayout.neighbor(of:toward:boxes:prefer:)` with the container's real frames
   (`cardBoxes`), falling back to even halves; up/down off the card go to the previous/next shown session. Go-menu
   items, so they reach the menu before Ghostty's goto_split.

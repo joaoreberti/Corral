@@ -385,12 +385,17 @@ final class SidebarRowView: NSTableRowView {
     var companion = false {
         didSet { if companion != oldValue { cause = .selection; needsDisplay = true } }
     }
+    /// A session of a card held by the row above it: x of the line joining the card's rows (nil: none).
+    var cardLineX: CGFloat? {
+        didSet { if cardLineX != oldValue { needsLayout = true; needsDisplay = true } }
+    }
     /// The item this row view shows; animations only run while it stays the same.
     weak var node: SidebarNode?
 
     let fill = SidebarFX.ownedLayer()
     let gutter = SidebarFX.ownedLayer()
     let hairline = SidebarFX.ownedLayer()
+    let cardLine = SidebarFX.ownedLayer()
 
     private enum Cause { case snap, hover, selection, tone, drop }
     private var cause: Cause = .snap
@@ -414,7 +419,9 @@ final class SidebarRowView: NSTableRowView {
         gutter.zPosition = -1
         hairline.zPosition = -1
         hairline.isHidden = true
-        for l in [fill, gutter, hairline] { layer?.addSublayer(l) }
+        cardLine.cornerRadius = 0.75
+        cardLine.isHidden = true
+        for l in [fill, gutter, hairline, cardLine] { layer?.addSublayer(l) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -541,6 +548,8 @@ final class SidebarRowView: NSTableRowView {
         Motion.quiet {
             hairline.isHidden = kind != .header
             hairline.backgroundColor = Theme.ramp(.chrome).hairline.cgColor
+            cardLine.isHidden = cardLineX == nil
+            cardLine.backgroundColor = Theme.ramp(.chrome).hairline.cgColor
         }
 
         state = next
@@ -569,6 +578,7 @@ final class SidebarRowView: NSTableRowView {
             gutter.frame = CGRect(x: 0, y: (h - g) / 2, width: 3, height: g)
             hairline.frame = CGRect(x: SidebarOutlineView.margin, y: flipped ? 4 : h - 5,
                                     width: max(0, bounds.width - 2 * SidebarOutlineView.margin), height: 1)
+            cardLine.frame = CGRect(x: (cardLineX ?? 0) - 0.75, y: 0, width: 1.5, height: h)
         }
     }
 
