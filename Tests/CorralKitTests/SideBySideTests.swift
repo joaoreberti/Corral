@@ -251,7 +251,10 @@ struct SideBySideTests {
         #expect(rowView?.companion == true)
         sidebar.separatelyClicked(separately)
         #expect(m.sideBySide(a) == [a])
-        #expect(rowView?.companion == false)
+        // b leaves a's row for its own place: the rows are rebuilt.
+        let after = sidebar.outline.rowView(atRow: sidebar.outline.row(forItem: sidebar.node(.session(a))),
+                                            makeIfNecessary: true) as? SidebarRowView
+        #expect(after?.companion == false)
     }
 
     @Test func companionFillSitsBetweenSelectedAndHovered() {
