@@ -76,6 +76,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     let bottomFade = EdgeFadeView(top: false)
 
     private(set) var nodes: [Kind: SidebarNode] = [:]
+    /// Sessions shown side by side, by the session whose row they nest under (`Workspace.cardMembers`).
+    private var cards: [UUID: [UUID]] = [:]
+    /// Sessions nested under another's row: not listed in their own place.
+    private var nested: Set<UUID> = []
     private(set) var roots: [SidebarNode] = []
     private var shown: Snapshot = [:]
     private var parentOf: [Kind: SidebarNode] = [:]
@@ -217,7 +221,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             case .selection: self.syncSelection()
             case .integrations: self.updateBanner(animated: true)
             case .reveal(let id): self.reveal(id)
-            case .panes: self.refreshCompanions()
+            // Which sessions share a card, and its shells, show in the rows.
+            case .panes: self.reload()
             case .hosts:
                 // Rows say whether their host is reachable; closed ones name it.
                 self.rebuildWaiting()
@@ -314,14 +319,50 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return n
     }
 
-    private func build(_ item: TreeItem) -> SidebarNode {
-        switch item {
-        case .session(let id): return node(.session(id))
-        case .folder(let id, let children):
-            let n = node(.folder(id))
-            n.children = children.map(build)
-            return n
+    /// Rows for `items`: a card's other sessions become children of its holder's row.
+    private func build(_ items: [TreeItem]) -> [SidebarNode] {
+        items.compactMap { item in
+            switch item {
+            case .session(let id):
+                guard !nested.contains(id) else { return nil }
+                let n = node(.session(id))
+                n.children = (cards[id] ?? []).map { node(.session($0)) }
+                return n
+            case .folder(let id, let children):
+                let n = node(.folder(id))
+                n.children = build(children)
+                return n
+            }
         }
+    }
+
+    /// The line joining a card's rows, in the indent left of a session nested under its holder.
+    private func cardLineX(_ n: SidebarNode) -> CGFloat? {
+        guard case .session(let id) = n.kind, nested.contains(id) else { return nil }
+        let level = outline.level(forItem: n)
+        guard level > 0 else { return nil }
+        return SidebarOutlineView.cellX(level: level) - SidebarOutlineView.margin / 2
+    }
+
+    /// A session row holding the card's other sessions.
+    static func isCard(_ n: SidebarNode) -> Bool {
+        if case .session = n.kind { return !n.children.isEmpty }
+        return false
+    }
+
+    /// `items`' index `i` (past the end: their count) as an index among the rows they show.
+    func rowIndex(_ items: [TreeItem], _ i: Int) -> Int {
+        items.prefix(max(i, 0)).filter { !nested.contains($0.id) }.count
+    }
+
+    /// Row `i` among those `items` show (past the end: after the last) as an index in `items`.
+    func modelIndex(_ items: [TreeItem], _ i: Int) -> Int {
+        var seen = 0
+        for (k, item) in items.enumerated() where !nested.contains(item.id) {
+            if seen == i { return k }
+            seen += 1
+        }
+        return items.count
     }
 
     /// Structure path (§4.4): rebuild nodes, then animate a planned diff or fall back to `reloadData`
@@ -329,15 +370,17 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func reload(forceFull: Bool = false) {
         let ws = manager.workspace
         let devices = ws.devices
+        cards = ws.cardMembers
+        nested = Set(cards.values.joined())
         var top: [SidebarNode]
         if let devices {
             top = devices.map { d in
                 let g = node(.device(d))
-                g.children = ws.tree.filter { ws.device($0) == d }.map(build)
+                g.children = build(ws.tree.filter { ws.device($0) == d })
                 return g
             }
         } else {
-            top = ws.tree.map(build)
+            top = build(ws.tree)
         }
         let bg = manager.unattachedBackground
         if !bg.isEmpty {
@@ -435,7 +478,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         var out: Snapshot = [nil: roots.map(\.kind)]
         var parents: [Kind: SidebarNode] = [:]
         func walk(_ list: [SidebarNode]) {
-            for n in list where n.kind.isContainer {
+            for n in list where n.kind.isContainer || Self.isCard(n) {
                 out[n.kind] = n.children.map(\.kind)
                 for c in n.children { parents[c.kind] = n }
                 walk(n.children)
@@ -594,6 +637,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                    open != (manager.workspace.folders[id]?.expanded ?? true) { return false }
                 if case .device(let d) = n.kind, !n.children.isEmpty,
                    open == manager.workspace.settings.collapsedDevices.contains(Workspace.deviceKey(d)) { return false }
+                // A card's sessions always show under it.
+                if Self.isCard(n), !open { return false }
                 if open, !walk(n.children) { return false }
             }
             return true
@@ -656,6 +701,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 expand(n.children, changed: &changed)
             case .closedDevice(let d):
                 set(n, !Self.closedCollapsed.contains(Workspace.deviceKey(d)))
+            case .session:
+                if !n.children.isEmpty { set(n, true) }
             default: break
             }
         }
@@ -759,6 +806,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return .make(title: (child ? Self.childMark : "") + displayTitle(record, s), status: s, agent: agent,
                      icon: manager.appIcon(for: record, agent: agent), cwd: s.cwd ?? record.cwd,
                      launching: manager.launchKind(id) ?? (manager.isPendingRestore(id) ? .resuming : nil),
+                     shells: manager.paneLayouts[id]?.leaves.filter { manager.panes[$0] != nil }.count ?? 0,
                      host: record.host.flatMap { h in manager.workspace.settings.hosts.first { $0.id == h } }.map { h in
                          (h.name, manager.hosts.state(h.id).isConnected)
                      })
@@ -774,6 +822,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 switch c.kind {
                 case .session(let sid):
                     m.sessions += 1
+                    walk(c.children)
                     guard let s = manager.status(sid) else { continue }
                     switch s.activity {
                     case .needsInput: m.needsInput += 1
@@ -830,7 +879,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        (item as? SidebarNode)?.kind.isContainer ?? false
+        guard let n = item as? SidebarNode else { return false }
+        return n.kind.isContainer || Self.isCard(n)
+    }
+
+    /// A card's row keeps its sessions shown (← in the outline would fold them).
+    func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
+        guard let n = item as? SidebarNode else { return true }
+        if case .session = n.kind { return false }
+        return true
     }
 
     /// Top-level sections only: a device inside Closed is indented like its rows.
@@ -870,12 +927,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             rv.kind = rowKind(n)
             rv.tone = tone(n)
             rv.companion = isCompanion(n)
+            rv.cardLineX = cardLineX(n)
         }
         return rv
     }
 
     func outlineView(_ outlineView: NSOutlineView, didAdd rowView: NSTableRowView, forRow row: Int) {
         guard let rv = rowView as? SidebarRowView else { return }
+        // Its level is known once the row is placed.
+        if let n = rv.node { rv.cardLineX = cardLineX(n) }
         let hovered = row == outline.hoveredRow
         rv.hovered = hovered
         rv.dropTarget = outline.dropMark == .into(row: row)
@@ -966,7 +1026,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func sessionCount(_ list: [SidebarNode]) -> Int {
         list.reduce(0) { n, c in
-            if case .session = c.kind { return n + 1 }
+            if case .session = c.kind { return n + 1 + sessionCount(c.children) }
             return n + sessionCount(c.children)
         }
     }
@@ -994,6 +1054,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 srv.kind = rowKind(n)
                 srv.tone = tone(n)
                 srv.companion = isCompanion(n)
+                srv.cardLineX = cardLineX(n)
             }
             configure((rv as? SidebarRowView)?.cellView, for: n, animated: animated)
         }
@@ -1366,6 +1427,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let n = item as? SidebarNode else { return nil }
         let token: String
         switch n.kind {
+        // A card's other sessions stay under it: Show Separately takes one out.
+        case .session(let id) where nested.contains(id): return nil
         case .session(let id): token = "s:\(id.uuidString)"
         case .folder(let id): token = "f:\(id.uuidString)"
         case .closed(let id): token = "c:\(id.uuidString)"
@@ -1388,15 +1451,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let n = item as? SidebarNode else {
             // Between device groups: no place of its own.
             guard manager.workspace.devices == nil else { return nil }
-            return (nil, index == NSOutlineViewDropOnItemIndex ? treeCount : min(index, treeCount))
+            return (nil, index == NSOutlineViewDropOnItemIndex ? treeCount : modelIndex(manager.workspace.tree, index))
         }
         switch n.kind {
         case .folder(let id):
-            return (id, index == NSOutlineViewDropOnItemIndex ? nil : index)
+            return (id, index == NSOutlineViewDropOnItemIndex ? nil : modelIndex(manager.workspace.children(of: id), index))
         case .device(let d):
             return (nil, treeIndex(device: d, index == NSOutlineViewDropOnItemIndex ? Int.max : index))
         case .session(let id):
-            guard let parent = manager.workspace.parent(of: id) else { return nil }
+            // On or between a card's other sessions: no place of their own.
+            guard !nested.contains(id), let parent = manager.workspace.parent(of: id) else { return nil }
             let siblings = manager.workspace.children(of: parent)
             let i = siblings.firstIndex { $0.id == id }.map { $0 + 1 }
             return (parent, i)
@@ -1408,7 +1472,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// The tree index of child `index` of device group `d` (past its last: right after that one).
     func treeIndex(device d: UUID?, _ index: Int) -> Int {
         let ws = manager.workspace
-        let mine = ws.tree.indices.filter { ws.device(ws.tree[$0]) == d }
+        let mine = ws.tree.indices.filter { ws.device(ws.tree[$0]) == d && !nested.contains(ws.tree[$0].id) }
         if index < mine.count { return mine[max(index, 0)] }
         return mine.last.map { $0 + 1 } ?? ws.tree.count
     }
@@ -1416,7 +1480,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Tree index `i` as a child index of device group `d`.
     func groupIndex(device d: UUID?, _ i: Int) -> Int {
         let ws = manager.workspace
-        return ws.tree.indices.filter { $0 < i && ws.device(ws.tree[$0]) == d }.count
+        return ws.tree.indices.filter { $0 < i && ws.device(ws.tree[$0]) == d && !nested.contains(ws.tree[$0].id) }.count
     }
 
     /// The device a dragged item runs on.
@@ -1452,7 +1516,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             let d = manager.workspace.folders[id]?.host
             return (nodes[.device(d)], groupIndex(device: d, at))
         }
-        return (parent.flatMap { nodes[.folder($0)] }, at)
+        return (parent.flatMap { nodes[.folder($0)] }, rowIndex(manager.workspace.children(of: parent), at))
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
@@ -1474,7 +1538,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         // Retarget so the drop lands where the mark shows.
         var targetNode: SidebarNode? = dest.folder.flatMap { nodes[.folder($0)] }
-        var shownIndex = dest.index
+        var shownIndex = dest.index.map { rowIndex(manager.workspace.children(of: dest.folder), $0) }
         if grouped, dest.folder == nil {
             let d = device(of: drag)
             targetNode = nodes[.device(d)]
@@ -1489,7 +1553,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     func dropMark(folder: SidebarNode?, index: Int?) -> SidebarOutlineView.DropMark {
         let folderRow = folder.map { outline.row(forItem: $0) } ?? -1
         // Top level: the tree's nodes come first in `roots`, before the section headers.
-        let children = folder?.children ?? Array(roots.prefix(manager.workspace.tree.count))
+        let tree = manager.workspace.tree
+        let children = folder?.children ?? Array(roots.prefix(rowIndex(tree, tree.count)))
         let into: SidebarOutlineView.DropMark = folderRow >= 0 ? .into(row: folderRow) : .none
         guard let index, folder == nil || outline.isItemExpanded(folder) else { return into }
         let x = SidebarOutlineView.cellX(level: folder == nil ? 0 : outline.effectiveLevel(folderRow) + 1)
@@ -1508,12 +1573,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard let drag = dragged(info) else { return false }
         let dest: (folder: UUID?, index: Int?)
         if let n = item as? SidebarNode, case .folder(let id) = n.kind {
-            dest = (id, index == NSOutlineViewDropOnItemIndex ? nil : index)
+            dest = (id, index == NSOutlineViewDropOnItemIndex ? nil : modelIndex(manager.workspace.children(of: id), index))
         } else if let n = item as? SidebarNode, case .device(let d) = n.kind {
             guard d == device(of: drag) else { return false }
             dest = (nil, treeIndex(device: d, index == NSOutlineViewDropOnItemIndex ? Int.max : index))
         } else if item == nil, manager.workspace.devices == nil {
-            dest = (nil, index == NSOutlineViewDropOnItemIndex ? nil : index)
+            dest = (nil, index == NSOutlineViewDropOnItemIndex ? nil : modelIndex(manager.workspace.tree, index))
         } else {
             return false
         }
